@@ -2,7 +2,7 @@
 // @name         bilibili粉丝团任务工具
 // @name:en      bili-medal-autopilot
 // @namespace    https://github.com/kuru7m1
-// @version      1.1.0
+// @version      1.2.0
 // @description  自动完成 B 站粉丝团五项每日任务（点亮 / 点赞 / 弹幕 / 观时 / 分享）
 // @description:en  Automatically completes the five daily fan-medal tasks on Bilibili live rooms: light up, like, danmaku, watch, share.
 // @author       kuru7m1
@@ -28,7 +28,7 @@
   window.__BMA_ACTIVE__ = true;
 
   const APP = 'BMA';
-  const VERSION = '1.1.0';
+  const VERSION = '1.2.0';
 
   const LSKEY = {
     config: 'bma.config.v1',
@@ -5648,6 +5648,12 @@ html[data-bma-dark] .bma-panel{background:rgba(22,24,31,.97)}
         } catch (e) { /* ignore */ }
         done = true;
         try { v.pause(); } catch (e) { /* ignore */ }
+        /* 直接暂停 video 可能被播放器内部状态顶回来，顺手停掉首页播放器实例 */
+        try {
+          if (window.playerInstance && typeof window.playerInstance.stop === 'function') {
+            window.playerInstance.stop();
+          }
+        } catch (e) { /* ignore */ }
         document.removeEventListener('play', onPlay, true);
         if (timer) clearTimeout(timer);
         Log.log('优化', '已暂停首页自动播放的直播（可在设置里关闭）');
@@ -5667,6 +5673,22 @@ html[data-bma-dark] .bma-panel{background:rgba(22,24,31,.97)}
       timer = setTimeout(() => {
         document.removeEventListener('play', onPlay, true);
       }, 30000);
+
+      /* 页面恢复（bfcache）或脚本注入较晚时，视频可能已经在播：
+         补一次现存元素检查，仍然只暂停一次 */
+      const checkExisting = () => {
+        if (done) return;
+        let list = [];
+        try { list = document.querySelectorAll('video'); } catch (e) { list = []; }
+        for (let i = 0; i < list.length; i++) {
+          if (tryPause(list[i])) return;
+        }
+      };
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', checkExisting, { once: true });
+      } else {
+        checkExisting();
+      }
     }
   };
 

@@ -470,6 +470,9 @@ check('首页暂停：首个主播放器只暂停一次', () => {
   const prevRemove = doc.removeEventListener;
   const prevPauseHome = T.Cfg.v.enhance.pauseHome;
   const prevLog = T.Log.log;
+  const prevPlayer = win.playerInstance;
+  let playerStops = 0;
+  win.playerInstance = { stop() { playerStops++; } };
   win.location.hostname = 'live.bilibili.com';
   win.location.pathname = '/';
   T.Cfg.v.enhance.pauseHome = true;
@@ -497,6 +500,7 @@ check('首页暂停：首个主播放器只暂停一次', () => {
     const main = make(640, 360);
     handler({ target: main });
     assertEq(main.pauses, 1, '主播放器应暂停');
+    assertEq(playerStops, 1, '应同时停止播放器实例');
     assertEq(removed, 1, '暂停后应卸载监听');
     assert(logs.some((s) => s.indexOf('已暂停首页') >= 0), '应记录一次暂停日志');
 
@@ -509,6 +513,8 @@ check('首页暂停：首个主播放器只暂停一次', () => {
     win.location.pathname = prevPath;
     T.Cfg.v.enhance.pauseHome = prevPauseHome;
     T.Log.log = prevLog;
+    if (prevPlayer === undefined) delete win.playerInstance;
+    else win.playerInstance = prevPlayer;
   }
 });
 
