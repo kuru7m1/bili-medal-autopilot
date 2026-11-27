@@ -456,12 +456,6 @@
    * ================================================================== */
   const Enhance = {
     installed: false,
-    lastUserAt: 0,
-    logged: false,
-    hooked: null,
-    /* 用户自己点过播放（或暂停后重新播放）的视频：之后不再自动暂停它。
-       只要元素还在播放，就不该被 3.5s/8s 的补扫再次打断 */
-    userPlayed: null,
 
     install() {
       if (this.installed) return;
@@ -478,98 +472,45 @@
       } catch (e) { return false; }
     },
 
-    /* 标记/查询「用户已接管播放」的视频 */
-    authorize(v) {
-      if (!v) return;
-      if (!this.userPlayed) this.userPlayed = new WeakSet();
-      try { this.userPlayed.add(v); } catch (e) { /* ignore */ }
-    },
-
-    isAuthorized(v) {
-      return !!(v && this.userPlayed && this.userPlayed.has(v));
-    },
-
-    forget(v) {
-      if (v && this.userPlayed) {
-        try { this.userPlayed.delete(v); } catch (e) { /* ignore */ }
-      }
-    },
-
-    /* 首页左侧轮播会自动播放推荐直播：加载后直接暂停；
-       用户自己点过播放的，永远不再打断，避免和播放器抢控制权 */
+    /* 首页轮播首次自动播放时暂停一次，随后立即卸载监听。
+       之后播放器重连或切换推荐不再干预。 */
     pauseHomeAutoplay() {
       const conf = (Cfg.v && Cfg.v.enhance) || {};
       if (conf.pauseHome === false) return;
       if (!this.isHome()) return;
-      const markUser = () => { this.lastUserAt = nowMs(); };
-      ['pointerdown', 'mousedown', 'touchstart', 'keydown'].forEach((t) => {
-        document.addEventListener(t, markUser, true);
-      });
-      const quiet = () => nowMs() - this.lastUserAt > 3000;
-      /* 只暂停「像播放器」的元素：首页卡片悬停预览通常很小，不打扰 */
-      const bigEnough = (v) => {
+
+      let done = false;
+      let timer = null;
+
+      const tryPause = (v) => {
+        if (done || !v || v.tagName !== 'VIDEO' || v.paused) return false;
+        /* 只处理主播放器：首页卡片的悬停预览通常很小。
+           刚创建时可能还没布局，尺寸不够时交给 1 秒后的复查 */
         try {
           const r = v.getBoundingClientRect ? v.getBoundingClientRect() : null;
-          if (!r || !r.width) return (v.clientWidth || 0) >= 320;
-          return r.width >= 320 && r.height >= 180;
-        } catch (e) { return true; }
-      };
-      const stop = (v) => {
-        if (!v || v.tagName !== 'VIDEO' || v.paused) return;
-        if (this.isAuthorized(v)) return;
-        if (!quiet() || !bigEnough(v)) return;
+          if (r && (r.width < 320 || r.height < 180)) return false;
+        } catch (e) { /* ignore */ }
+        done = true;
         try { v.pause(); } catch (e) { /* ignore */ }
-        if (!this.logged) {
-          this.logged = true;
-          Log.log('优化', '已暂停首页自动播放的直播（可在设置里关闭）');
+        document.removeEventListener('play', onPlay, true);
+        if (timer) clearTimeout(timer);
+        Log.log('优化', '已暂停首页自动播放的直播（可在设置里关闭）');
+        return true;
+      };
+
+      const onPlay = (e) => {
+        const v = e.target;
+        if (tryPause(v)) return;
+        /* 布局尚未完成时只对同一个元素复查一次，不做持续扫描 */
+        if (v && v.tagName === 'VIDEO' && !done) {
+          setTimeout(() => { if (!done) tryPause(v); }, 1000);
         }
       };
-      const docs = () => {
-        const list = [document];
-        try {
-          const frames = document.querySelectorAll('iframe');
-          for (let i = 0; i < frames.length; i++) {
-            const d = frames[i].contentDocument;
-            if (d && list.indexOf(d) < 0) list.push(d);
-          }
-        } catch (e) { /* 跨域 iframe 忽略 */ }
-        return list;
-      };
-      const hook = (doc) => {
-        if (!doc || !doc.addEventListener) return;
-        if (!this.hooked) this.hooked = new Set();
-        if (this.hooked.has(doc)) return;
-        this.hooked.add(doc);
-        doc.addEventListener('play', (e) => {
-          const v = e.target;
-          if (!v || v.tagName !== 'VIDEO') return;
-          /* 3 秒内有过点击/按键：认定是用户自己播的，记下来永不再暂停 */
-          if (!quiet()) {
-            this.authorize(v);
-            return;
-          }
-          stop(v);
-          /* 播放器偶尔会立刻重试，再补一次 */
-          setTimeout(() => stop(v), 500);
-        }, true);
-        /* 播放结束（轮播换台）后撤销授权，下一段自动播放仍会被暂停 */
-        doc.addEventListener('ended', (e) => {
-          if (e.target && e.target.tagName === 'VIDEO') this.forget(e.target);
-        }, true);
-      };
-      const scan = () => {
-        docs().forEach((doc) => {
-          hook(doc);
-          let list = [];
-          try { list = doc.querySelectorAll('video'); } catch (e) { list = []; }
-          for (let i = 0; i < list.length; i++) stop(list[i]);
-        });
-      };
-      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', scan);
-      else scan();
-      setTimeout(scan, 1200);
-      setTimeout(scan, 3500);
-      setTimeout(scan, 8000);
+
+      document.addEventListener('play', onPlay, true);
+      timer = setTimeout(() => {
+        document.removeEventListener('play', onPlay, true);
+      }, 30000);
     }
   };
 

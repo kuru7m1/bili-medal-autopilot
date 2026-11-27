@@ -463,13 +463,53 @@ check('设置：体验优化只保留首页自动暂停', () => {
   assert(/data-bind="enhance\.pauseHome"/.test(html), '开关绑定路径不对');
 });
 
-check('首页暂停：手动播放过的视频不再自动暂停', () => {
-  const v = { tagName: 'VIDEO' };
-  assertEq(T.Enhance.isAuthorized(v), false, '初始不应被授权');
-  T.Enhance.authorize(v);
-  assertEq(T.Enhance.isAuthorized(v), true, '授权后应跳过暂停');
-  T.Enhance.forget(v);
-  assertEq(T.Enhance.isAuthorized(v), false, '播放结束后应撤销授权');
+check('首页暂停：首个主播放器只暂停一次', () => {
+  const prevHost = win.location.hostname;
+  const prevPath = win.location.pathname;
+  const prevAdd = doc.addEventListener;
+  const prevRemove = doc.removeEventListener;
+  const prevPauseHome = T.Cfg.v.enhance.pauseHome;
+  const prevLog = T.Log.log;
+  win.location.hostname = 'live.bilibili.com';
+  win.location.pathname = '/';
+  T.Cfg.v.enhance.pauseHome = true;
+  let handler = null;
+  let removed = 0;
+  const logs = [];
+  doc.addEventListener = (type, fn) => { if (type === 'play') handler = fn; };
+  doc.removeEventListener = (type, fn) => { if (type === 'play' && fn === handler) removed++; };
+  T.Log.log = (tag, msg) => logs.push(String(tag) + '|' + String(msg));
+  const make = (w, h) => ({
+    tagName: 'VIDEO',
+    paused: false,
+    pauses: 0,
+    pause() { this.paused = true; this.pauses++; },
+    getBoundingClientRect() { return { width: w, height: h }; }
+  });
+  try {
+    T.Enhance.pauseHomeAutoplay();
+    assert(typeof handler === 'function', '应注册 play 监听');
+
+    const small = make(120, 80);
+    handler({ target: small });
+    assertEq(small.pauses, 0, '小尺寸预览不应暂停');
+
+    const main = make(640, 360);
+    handler({ target: main });
+    assertEq(main.pauses, 1, '主播放器应暂停');
+    assertEq(removed, 1, '暂停后应卸载监听');
+    assert(logs.some((s) => s.indexOf('已暂停首页') >= 0), '应记录一次暂停日志');
+
+    handler({ target: make(640, 360) });
+    assertEq(main.pauses, 1, '后续播放不应再暂停');
+  } finally {
+    doc.addEventListener = prevAdd;
+    doc.removeEventListener = prevRemove;
+    win.location.hostname = prevHost;
+    win.location.pathname = prevPath;
+    T.Cfg.v.enhance.pauseHome = prevPauseHome;
+    T.Log.log = prevLog;
+  }
 });
 
 
